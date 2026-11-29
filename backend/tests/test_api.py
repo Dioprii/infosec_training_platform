@@ -37,6 +37,10 @@ class Base(unittest.TestCase):
         d = {"mode": mode, "name": name, "email": email, "password": "Зелёный-Чайник-7", **extra}
         return self.api("post", "/auth/register", d, client=client, status=201)
 
+    def module_keys(self, *module_ids):
+        """Ключи всех уроков модулей из course.json, чтобы тесты не ломались при добавлении уроков."""
+        return [l["key"] for mid in module_ids for l in self.c.modules[mid]["lessons"]]
+
     def solve(self, key, mistakes=0, client=None):
         m, les = self.c.lessons[key]
         r = self.api("post", f"/lessons/{key}/start", {}, client=client, status=200).get_json()["run"]
@@ -185,12 +189,12 @@ class LearnTests(Base):
         self.assertEqual(h["hints"], 1)
 
     def test_module_badge_and_level_unlock(self):
-        for key in ("1.0", "1.1", "1.2"):
+        for key in self.module_keys(1):
             last = self.solve(key)
         self.assertTrue(last["module_done"])
         self.assertEqual(last["badge"]["code"], "Пр")
         self.assertIn(1, last["progress"]["badges"])
-        for key in ("2.0", "2.1", "2.2"):
+        for key in self.module_keys(2):
             last = self.solve(key)
         p = last["progress"]
         self.assertEqual(p["modules"]["2"]["state"], "done")
@@ -324,7 +328,7 @@ class AdminTests(Base):
         self.register("boss@corp.ru", "Босс", "create_org", client=admin, org_name="Корп")
         self.api("get", "/lessons/3.0", client=admin, status=403)
         self.api("patch", "/admin/org", {"gating": "sequential"}, client=admin, status=200)
-        for k in ("1.0", "1.1", "1.2", "2.0", "2.1", "2.2"):
+        for k in self.module_keys(1, 2):
             self.solve(k, client=admin)
         self.api("get", "/lessons/3.0", client=admin, status=200)
         self.api("get", "/lessons/4.0", client=admin, status=403)
