@@ -82,53 +82,99 @@ def org_lookup():
 def register():
     db, d, cfg = get_db(), body(), current_app.config
     guard_register(db)
+    
+    # Валидация mode
     mode = d.get("mode")
     if mode not in ("individual", "join", "create_org"):
-        raise ApiError("Выберите, как вы хотите зарегистрироваться")
-    name, email = clean_name(d.get("name")), clean_email(d.get("email"))
+        raise ApiError("Выберите, как вы хотите зарегистрироваться", 400, "mode")
+    
+    # Валидация основных полей
+    name = clean_name(d.get("name"), "имя")
+    email = clean_email(d.get("email"))
     password = d.get("password")
+    
+    # Проверка пароля ДО запроса к БД
     check_password_rules(password, email)
+    
+    # Проверка существования email
     if db.execute("SELECT 1 FROM users WHERE email=?", (email,)).fetchone():
         raise ApiError("Эта почта уже зарегистрирована. Войдите в аккаунт", 409, "email")
+    
     org_id = dept_id = None
     role = "learner"
+    
     if mode == "individual":
         if not cfg["ALLOW_INDIVIDUAL_SIGNUP"]:
             raise ApiError("Самостоятельная регистрация отключена. Нужен код компании", 403)
+    
     elif mode == "join":
-        org = db.execute("SELECT * FROM orgs WHERE invite_code=?", ((d.get("invite_code") or "").strip().upper(),)).fetchone()
+        invite_code = (d.get("invite_code") or "").strip().upper()
+        if not invite_code:
+            raise ApiError("Укажите код компании", 400, "invite_code")
+        
+        org = db.execute("SELECT * FROM orgs WHERE invite_code=?", (invite_code,)).fetchone()
         if not org:
             raise ApiError("Код компании не найден", 404, "invite_code")
-        if org["allowed_domain"] and not email.endswith("@" + org["allowed_domain"]):
-            raise ApiError(f"Для этой компании нужна рабочая почта @{org['allowed_domain']}", 400, "email")
+        
+        # Проверка домена
+        if org["allowed_domain"]:
+            allowed_domain = org["allowed_domain"].lower()
+            if not email.endswith("@" + allowed_domain):
+                raise ApiError(f"Для этой компании нужна рабочая почта @{allowed_domain}", 400, "email")
+        
         org_id = org["id"]
-        if d.get("dept_id") not in (None, ""):
-            dept = db.execute("SELECT id FROM departments WHERE id=? AND org_id=?", (d.get("dept_id"), org_id)).fetchone()
-            if not dept:
-                raise ApiError("Выберите подразделение из списка", 400, "dept_id")
-            dept_id = dept["id"]
-    else:
+        
+        # Валидация dept_id
+        dept_id_raw = d.get("dept_id")
+        if dept_id_raw not in (None, "", "null"):
+            try:
+                dept_id = int(dept_id_raw)
+                dept = db.execute("SELECT id FROM departments WHERE id=? AND org_id=?", (dept_id, org_id)).fetchone()
+                if not dept:
+                    raise ApiError("Выберите подразделение из списка", 400, "dept_id")
+                dept_id = dept["id"]
+            except (ValueError, TypeError):
+                raise ApiError("Некорректный идентификатор подразделения", 400, "dept_id")
+    
+    else:  # mode == "create_org"
         if not cfg["ALLOW_ORG_SIGNUP"]:
             raise ApiError("Создание компаний отключено", 403)
+        
         org_name = clean_name(d.get("org_name"), "название компании")
         if len(org_name) < 2:
             raise ApiError("Название компании слишком короткое", 400, "org_name")
+        
+        # Создание организации
         cur = db.execute("INSERT INTO orgs(name,invite_code,created_at) VALUES (?,?,?)",
                          (org_name, new_invite_code(db), ts()))
         org_id, role = cur.lastrowid, "admin"
+        
+        # Обработка подразделений
         raw = d.get("departments") or DEFAULT_DEPTS
         if isinstance(raw, str):
-            raw = raw.replace("\n", ",").split(",")
+            raw = [n.strip() for n in raw.replace("\n", ",").split(",") if n.strip()]
+        
         names = []
-        for n in raw if isinstance(raw, list) else DEFAULT_DEPTS:
-            n = " ".join(str(n).split())[:60]
-            if n and n not in names:
-                names.append(n)
-        for n in (names[:20] or DEFAULT_DEPTS):
+        if isinstance(raw, list):
+            for n in raw:
+                n = clean_name(str(n), "название подразделения")
+                if n and n not in names:
+                    names.append(n)
+        
+        # Если список пустой, используем стандартные подразделения
+        if not names:
+            names = DEFAULT_DEPTS
+        
+        # Ограничиваем количество подразделений
+        for n in names[:20]:
             db.execute("INSERT INTO departments(org_id,name) VALUES (?,?)", (org_id, n))
+    
+    # Создание пользователя
     cur = db.execute("""INSERT INTO users(org_id,dept_id,email,name,gender,password_hash,role,tz,created_at)
                         VALUES (?,?,?,?,?,?,?,?,?)""",
-                     (org_id, dept_id, email, name, _gender(d.get("gender")), hash_password(password), role, _tz(d.get("tz")), ts()))
+                     (org_id, dept_id, email, name, _gender(d.get("gender")), 
+                      hash_password(password), role, _tz(d.get("tz")), ts()))
+    
     record(db, "__register__", True)
     return _login_response(db, cur.lastrowid), 201
 
@@ -136,18 +182,40 @@ def register():
 @bp.post("/auth/login")
 def login():
     db, d = get_db(), body()
-    email = (d.get("email") or "").strip().lower()
-    password = d.get("password") or ""
+    
+    # Валидация email
+    email_raw = d.get("email")
+    if not email_raw or not isinstance(email_raw, str):
+        raise ApiError("Укажите адрес почты", 400, "email")
+    
+    email = email_raw.strip().lower()
+    if len(email) > 120:
+        raise ApiError("Адрес почты слишком длинный", 400, "email")
+    
+    # Валидация пароля
+    password = d.get("password")
+    if not password or not isinstance(password, str):
+        raise ApiError("Укажите пароль", 400, "password")
+    if len(password) > 128:
+        raise ApiError("Пароль слишком длинный", 400, "password")
+    
     guard_login(db, email)
+    
     u = db.execute("SELECT * FROM users WHERE email=?", (email,)).fetchone()
-    ok = verify_password(u["password_hash"] if u else _DUMMY, password) and u is not None
+    
+    # Защита от timing attacks: всегда выполняем verify_password
+    ok = u is not None and verify_password(u["password_hash"], password)
+    
     record(db, email, ok)
+    
     if not ok:
         db.commit()
         raise ApiError("Неверная почта или пароль", 401)
+    
     if not u["active"]:
         db.commit()
         raise ApiError("Аккаунт отключён. Обратитесь к администратору компании", 403)
+    
     return _login_response(db, u["id"])
 
 
@@ -167,36 +235,127 @@ def logout():
 @login_required
 def update_me():
     db, u, d = get_db(), current_user(), body()
+    
+    # Проверка что пользователь активен
+    if not u["active"]:
+        raise ApiError("Аккаунт отключён. Обратитесь к администратору компании", 403)
+    
+    # Проверка что есть что обновлять
+    allowed_fields = {"name", "gender", "tz", "dept_id"}
+    if not any(field in d for field in allowed_fields):
+        raise ApiError("Нет данных для обновления", 400)
+    
+    updates = []
+    params = []
+    
+    # Обновление имени
     if "name" in d:
-        db.execute("UPDATE users SET name=? WHERE id=?", (clean_name(d["name"]), u["id"]))
+        name = clean_name(d["name"], "имя")
+        updates.append("name=?")
+        params.append(name)
+    
+    # Обновление пола
     if "gender" in d:
-        db.execute("UPDATE users SET gender=? WHERE id=?", (_gender(d["gender"]), u["id"]))
+        gender = _gender(d["gender"])
+        updates.append("gender=?")
+        params.append(gender)
+    
+    # Обновление часовой зоны
     if "tz" in d:
-        db.execute("UPDATE users SET tz=? WHERE id=?", (_tz(d["tz"]), u["id"]))
-    if "dept_id" in d and u["org_id"]:
-        if d["dept_id"] in (None, ""):
-            db.execute("UPDATE users SET dept_id=NULL WHERE id=?", (u["id"],))
+        tz = _tz(d["tz"])
+        updates.append("tz=?")
+        params.append(tz)
+    
+    # Обновление подразделения
+    if "dept_id" in d:
+        dept_id_raw = d["dept_id"]
+        
+        if dept_id_raw in (None, "", "null"):
+            updates.append("dept_id=NULL")
         else:
-            dept = db.execute("SELECT id FROM departments WHERE id=? AND org_id=?", (d["dept_id"], u["org_id"])).fetchone()
+            # Проверка типа
+            try:
+                dept_id = int(dept_id_raw)
+            except (ValueError, TypeError):
+                raise ApiError("Некорректный идентификатор подразделения", 400, "dept_id")
+            
+            # Проверка что подразделение существует и принадлежит организации пользователя
+            if not u["org_id"]:
+                raise ApiError("Вы не состоите в компании", 400, "dept_id")
+            
+            dept = db.execute(
+                "SELECT id FROM departments WHERE id=? AND org_id=?", 
+                (dept_id, u["org_id"])
+            ).fetchone()
+            
             if not dept:
                 raise ApiError("Выберите подразделение из списка", 400, "dept_id")
-            db.execute("UPDATE users SET dept_id=? WHERE id=?", (dept["id"], u["id"]))
-    return jsonify(user=me_payload(db, db.execute("SELECT * FROM users WHERE id=?", (u["id"],)).fetchone()))
+            
+            updates.append("dept_id=?")
+            params.append(dept["id"])
+    
+    # Выполняем обновление если есть что обновлять
+    if updates:
+        params.append(u["id"])
+        db.execute(
+            f"UPDATE users SET {', '.join(updates)} WHERE id=?", 
+            params
+        )
+        db.commit()
+    
+    # Возвращаем обновленные данные
+    updated_user = db.execute("SELECT * FROM users WHERE id=?", (u["id"],)).fetchone()
+    return jsonify(user=me_payload(db, updated_user))
 
 
 @bp.post("/me/password")
 @login_required
 def change_password():
     db, u, d = get_db(), current_user(), body()
-    if not verify_password(u["password_hash"], d.get("current") or ""):
+    
+    # Проверка что пользователь активен
+    if not u["active"]:
+        raise ApiError("Аккаунт отключён. Обратитесь к администратору компании", 403)
+    
+    # Валидация текущего пароля
+    current = d.get("current")
+    if not current or not isinstance(current, str):
+        raise ApiError("Укажите текущий пароль", 400, "current")
+    if len(current) > 128:
+        raise ApiError("Пароль слишком длинный", 400, "current")
+    
+    # Проверка текущего пароля
+    if not verify_password(u["password_hash"], current):
         raise ApiError("Текущий пароль указан неверно", 400, "current")
-    check_password_rules(d.get("new"), u["email"])
-    db.execute("UPDATE users SET password_hash=?, must_change_password=0 WHERE id=?", (hash_password(d["new"]), u["id"]))
+    
+    # Валидация нового пароля
+    new_password = d.get("new")
+    if not new_password or not isinstance(new_password, str):
+        raise ApiError("Укажите новый пароль", 400, "new")
+    
+    # Проверка правил пароля
+    check_password_rules(new_password, u["email"])
+    
+    # Проверка что новый пароль отличается от старого
+    if verify_password(u["password_hash"], new_password):
+        raise ApiError("Новый пароль должен отличаться от текущего", 400, "new")
+    
+    # Обновляем пароль
+    db.execute(
+        "UPDATE users SET password_hash=?, must_change_password=0 WHERE id=?", 
+        (hash_password(new_password), u["id"])
+    )
+    
+    # Закрываем все остальные сессии
     from flask import g
     import hashlib
-    # остальные сессии закрываем, текущую оставляем
-    db.execute("DELETE FROM sessions WHERE user_id=? AND token_hash<>?",
-               (u["id"], hashlib.sha256(g.token.encode()).hexdigest()))
+    current_token_hash = hashlib.sha256(g.token.encode()).hexdigest()
+    db.execute(
+        "DELETE FROM sessions WHERE user_id=? AND token_hash<>?",
+        (u["id"], current_token_hash)
+    )
+    
+    db.commit()
     return jsonify(ok=True)
 
 

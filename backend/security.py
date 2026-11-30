@@ -24,27 +24,86 @@ COMMON = {"password", "12345678", "123456789", "qwertyui", "qwerty123", "1111111
 
 
 def clean_email(value):
-    e = (value or "").strip().lower()
-    if not EMAIL_RE.match(e) or len(e) > 120:
-        raise ApiError("Проверьте адрес почты", 400, "email")
+    if not value or not isinstance(value, str):
+        raise ApiError("Укажите адрес почты", 400, "email")
+    
+    e = value.strip().lower()
+    
+    # Проверка длины
+    if len(e) > 120:
+        raise ApiError("Адрес почты слишком длинный", 400, "email")
+    
+    # Проверка формата email
+    if not EMAIL_RE.match(e):
+        raise ApiError("Проверьте формат адреса почты", 400, "email")
+    
+    # Дополнительная проверка: наличие @ и домена
+    if "@" not in e or e.startswith("@") or e.endswith("@"):
+        raise ApiError("Некорректный адрес почты", 400, "email")
+    
     return e
 
 
 def clean_name(value, what="имя"):
-    n = re.sub(r"\s+", " ", (value or "").strip())
-    if not 1 <= len(n) <= 60:
-        raise ApiError(f"Укажите {what} (до 60 символов)", 400, "name")
+    if not value or not isinstance(value, str):
+        raise ApiError(f"Укажите {what}", 400, "name")
+    
+    # Убираем лишние пробелы
+    n = re.sub(r"\s+", " ", value.strip())
+    
+    # Проверка на пустоту
+    if not n:
+        raise ApiError(f"Укажите {what}", 400, "name")
+    
+    # Проверка минимальной длины
+    if len(n) < 2:
+        raise ApiError(f"{what.capitalize()} слишком короткое (минимум 2 символа)", 400, "name")
+    
+    # Проверка максимальной длины
+    if len(n) > 60:
+        raise ApiError(f"{what.capitalize()} слишком длинное (максимум 60 символов)", 400, "name")
+    
+    # Проверка допустимых символов: буквы (любой язык), пробелы, дефис, апостроф
+    # Используем isalpha() для поддержки Unicode
+    valid_chars = all(c.isalpha() or c.isspace() or c in "-'" for c in n)
+    if not valid_chars:
+        raise ApiError(f"{what.capitalize()} может содержать только буквы, пробелы и дефис", 400, "name")
+    
     return n
 
 
 def check_password_rules(pw, email=""):
-    if not isinstance(pw, str) or len(pw) < 8:
+    # Проверка типа и минимальной длины
+    if not isinstance(pw, str):
+        raise ApiError("Пароль должен быть строкой", 400, "password")
+    
+    if len(pw) < 8:
         raise ApiError("Пароль слишком короткий: нужно минимум 8 символов", 400, "password")
+    
     if len(pw) > 128:
-        raise ApiError("Пароль слишком длинный", 400, "password")
-    if pw.lower() in COMMON or (email and pw.lower() == email.lower()):
-        raise ApiError("Этот пароль слишком простой. Лучше длинная фраза из нескольких слов", 400, "password")
-
+        raise ApiError("Пароль слишком длинный (максимум 128 символов)", 400, "password")
+    
+    # Проверка на распространенные пароли
+    if pw.lower() in COMMON:
+        raise ApiError("Этот пароль слишком простой. Используйте длинную фразу из нескольких слов", 400, "password")
+    
+    # Проверка на совпадение с email (полное или частичное)
+    if email:
+        email_lower = email.lower()
+        pw_lower = pw.lower()
+        
+        # Полное совпадение
+        if pw_lower == email_lower:
+            raise ApiError("Пароль не должен совпадать с адресом почты", 400, "password")
+        
+        # Частичное совпадение (email содержится в пароле)
+        if email_lower in pw_lower:
+            raise ApiError("Пароль не должен содержать адрес почты", 400, "password")
+        
+        # Проверка имени из email (часть до @)
+        username = email_lower.split("@")[0]
+        if len(username) >= 4 and username in pw_lower:
+            raise ApiError("Пароль не должен содержать ваше имя из почты", 400, "password")
 
 def hash_password(pw):
     return generate_password_hash(pw)
