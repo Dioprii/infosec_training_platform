@@ -82,7 +82,15 @@ async function finishRun() {
 
 const MAT = (c, hd) => `${hd}<h1 style="margin:26px 0 18px;font-size:40px">Материал: ${esc(c.title)}</h1><div class="row pop" style="align-items:flex-start;gap:40px"><div style="flex:1;min-width:280px;max-width:820px;font-size:20px;line-height:1.6">${MT(c.material)}</div><div class="bob" style="width:min(280px,100%);flex:none;position:sticky;top:24px">${img(c.mascot, 280)}</div></div>${MC2(c)}<button class="btn" style="margin-top:28px;font-size:19px;padding:16px 30px" onclick="afterMat()">${c.story ? 'К истории' : 'К заданиям'}</button>`;
 
-const SC = c => c.scene ? `<img class="scene pop" src="${c.scene[S.user.gender === 'f' ? 'f' : 'm']}" alt="Иллюстрация к сюжету">` : '';
+// Контекст главы над вопросом: письмо (уже HTML), иначе текст сюжета, иначе вступление.
+// У текста сюжета убираем финальный вопрос «Что сделаете?», чтобы он не спорил с вопросом задания.
+const CTX = c => {
+  if (c.mail) return `<div class="mail" style="margin-top:12px">${c.mail}</div>`;
+  const t = c.story && c.story.text ? c.story.text.replace(/\s+[^.!?»]+\?$/, '') : c.intro;
+  return t ? `<blockquote class="ctx"><span class="sm mut">Ситуация</span><p>${esc(t)}</p></blockquote>` : '';
+};
+
+const SC = c => c.scene ?`<img class="scene pop" src="${c.scene[S.user.gender === 'f' ? 'f' : 'm']}" alt="Иллюстрация к сюжету">` : '';
 
 const STY = (c, hd) => {
   const y = c.story, p = S.sp;
@@ -96,7 +104,7 @@ V.story = () => {
   if (S.qi === -3) return STY(c, hd);
   if (S.qi < 0) return `${hd}<div class="hero pop" style="margin-top:24px"><div><h1>${esc(c.title)}</h1><p style="margin:12px 0 18px;font-size:18px">${esc(c.intro)}</p></div>${img(c.mascot)}</div>${SC(c)}${c.mail ? `<div class="mail" style="margin-top:16px">${c.mail}</div>` : ''}<button class="btn" style="margin-top:22px" onclick="S.qi=-2;R();scrollTo(0,0)">Читать материал</button>`;
   const q = c.questions[S.qi], r = QE.res;
-  return `${hd}<p class="mut" style="margin-top:20px">${esc(c.title)} · вопрос ${S.qi + 1} из ${c.questions.length}${q.type === 'multi' ? ' · несколько ответов' : ''}</p>${c.mail ? `<div class="mail" style="margin-top:12px">${c.mail}</div>` : ''}<div style="margin-top:12px"><h2>${esc(q.q)}</h2><div class="og">${qOptions()}</div>${qCtl()}</div><div style="margin-top:20px">${r ? `<div class="card pop fb">${img(r.ok ? 6 : 4, 96)}<div><b style="font-size:20px">${r.ok ? 'Верно' : 'Не совсем, и это полезно знать'}</b><p style="margin-top:6px;font-size:17px">${esc(r.text)}</p></div></div><button class="btn" style="margin-top:14px" onclick="nx()">Дальше</button>` : `<div class="say">Выбирайте не быстро, а внимательно. Серия из трёх верных ответов подряд даёт бонусные очки.</div>`}</div>`;
+  return `${hd}<p class="mut" style="margin-top:20px">${esc(c.title)} · вопрос ${S.qi + 1} из ${c.questions.length}${q.type === 'multi' ? ' · несколько ответов' : ''}</p>${CTX(c)}<div style="margin-top:12px"><h2>${esc(q.q)}</h2><div class="og">${qOptions()}</div>${qCtl()}</div><div style="margin-top:20px">${r ? `<div class="card pop fb">${img(r.ok ? 6 : 4, 96)}<div><b style="font-size:20px">${r.ok ? 'Верно' : 'Не совсем, и это полезно знать'}</b><p style="margin-top:6px;font-size:17px">${esc(r.text)}</p></div></div><button class="btn" style="margin-top:14px" onclick="nx()">Дальше</button>` : `<div class="say">Выбирайте не быстро, а внимательно. Серия из трёх верных ответов подряд даёт бонусные очки.</div>`}</div>`;
 };
 
 // ---------- «Найди ошибку в письме» ----------
