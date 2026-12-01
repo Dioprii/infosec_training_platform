@@ -2,6 +2,8 @@
 const S = {
   v: 'boot', user: null, course: null, P: null, team: null, daily: null,
   wk: null, flash: 0, signup: { individual: true, org: true },
+  libraryData: null, article: null, librarySearch: '', libraryCategory: 'all',
+  flashcardData: null, activeDeck: null, cardIndex: 0, cardFlipped: false,
 };
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));

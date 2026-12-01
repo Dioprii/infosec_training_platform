@@ -1,13 +1,13 @@
 /* Главная, курс, неделя, награды, профиль. Разметка и классы взяты из прототипа. */
 const V = {};
-const NAVOF = { story: 'mod', lesson: 'mod', res: 'mod', mat: 'mod', review: 'home', exam: 'rw' };
+const NAVOF = { story: 'mod', lesson: 'mod', res: 'mod', mat: 'mod', review: 'home', exam: 'rw', article: 'library', deck: 'cards' };
 
 function N() {
   const nv = document.getElementById('nv');
   if (!S.user || ['boot', 'auth', 'welcome', 'pw'].includes(S.v)) { nv.innerHTML = ''; return; }
   const cur = NAVOF[S.v] || S.v;
   nv.innerHTML = `<b>Северный Контур<small>Академия безопасности</small></b>` +
-    [['home', 'Главная'], ['mod', 'Курс'], ['rw', 'Награды'], ['prof', 'Профиль']]
+    [['home', 'Главная'], ['mod', 'Курс'], ['library', 'Библиотека'], ['cards', 'Карточки'], ['rw', 'Награды'], ['prof', 'Профиль']]
       .map(([k, l]) => `<button class="${cur === k ? 'on' : ''}" onclick="go('${k}')">${l}</button>`).join('') +
     `<span class="sp"></span>` +
     (S.user.role === 'admin' ? `<button class="${S.v === 'adm' ? 'on' : ''}" onclick="go('adm')">Для администратора</button>` : '') +
@@ -17,7 +17,7 @@ function N() {
 function R() {
   N();
   const mn = document.getElementById('mn');
-  mn.className = ['story', 'lesson', 'mat', 'review', 'exam'].includes(S.v) ? 'wide' : ['welcome', 'auth', 'pw'].includes(S.v) ? 'wc' : '';
+  mn.className = ['story', 'lesson', 'mat', 'review', 'exam', 'article', 'deck'].includes(S.v) ? 'wide' : ['welcome', 'auth', 'pw'].includes(S.v) ? 'wc' : '';
   document.body.classList.toggle('au-on', S.v === 'auth'); if (window.fxSet) fxSet(S.v === 'auth');
   mn.innerHTML = (V[S.v] || V.home)();
   if (S.v === 'welcome' && S.ws === 0) TY();
@@ -32,10 +32,12 @@ async function go(v) {
   try {
     if (['home', 'mod', 'rw', 'prof'].includes(v)) await refreshP();
     if (v === 'home') { const [d, t] = await Promise.all([api('GET', '/daily'), api('GET', '/team')]); S.daily = d; S.team = t; }
+    if (v === 'library') { S.libraryData = await api('GET', '/library'); S.librarySearch = ''; S.libraryCategory = 'all'; }
+    if (v === 'cards') S.flashcardData = await api('GET', '/flashcards');
     if (v === 'adm') await loadAdmin();
     if (v === 'exam') await loadExam();
     if (v === 'review') await loadReview();
-  } catch (e) { toast(e.message); if (['review', 'exam', 'adm'].includes(v)) S.v = 'home'; }
+  } catch (e) { toast(e.message); if (['review', 'exam', 'adm', 'library', 'cards'].includes(v)) S.v = 'home'; }
   R(); scrollTo(0, 0);
 }
 

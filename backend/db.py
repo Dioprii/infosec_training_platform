@@ -111,6 +111,13 @@ CREATE TABLE IF NOT EXISTS certificates(
   user_id INTEGER NOT NULL UNIQUE REFERENCES users(id) ON DELETE CASCADE,
   holder_name TEXT NOT NULL, org_name TEXT, score INTEGER NOT NULL, issued_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS flashcard_progress(
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  card_id TEXT NOT NULL,
+  status TEXT NOT NULL CHECK(status IN ('known','repeat')),
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY(user_id, card_id)
+);
 """
 
 
