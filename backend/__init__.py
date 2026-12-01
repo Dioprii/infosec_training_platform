@@ -24,9 +24,11 @@ def create_app(overrides=None):
     app.before_request(origin_guard)
     app.after_request(add_headers)
 
-    from . import routes_admin, routes_auth, routes_learn
+    from . import routes_admin, routes_auth, routes_learn, routes_resources
+    routes_resources.init_resources(app)
     app.register_blueprint(routes_auth.bp, url_prefix="/api")
     app.register_blueprint(routes_learn.bp, url_prefix="/api")
+    app.register_blueprint(routes_resources.bp, url_prefix="/api")
     app.register_blueprint(routes_admin.bp, url_prefix="/api/admin")
 
     @app.errorhandler(ApiError)
